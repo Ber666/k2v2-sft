@@ -89,8 +89,31 @@ class MultiTurnSFTDataset(Dataset):
             dataframes.append(dataframe)
         self.dataframe = pd.concat(dataframes)
 
+        # add by yuxin
+        # self.messages = self.dataframe[self.messages_key].apply(series_to_item).tolist()
         # Extract messages list from dataframe
-        self.messages = self.dataframe[self.messages_key].apply(series_to_item).tolist()
+        raw_messages = self.dataframe[self.messages_key].apply(series_to_item).tolist()
+        
+        # Convert from "from"/"value" format to "role"/"content" format
+        self.messages = []
+        for conversation in raw_messages:
+            converted_messages = []
+            for msg in conversation:
+                if "from" in msg and "value" in msg:
+                    # Convert from "from"/"value" to "role"/"content"
+                    role = "user" if msg["from"] == "human" else "assistant"
+                    converted_messages.append({
+                        "role": role,
+                        "content": msg["value"]
+                    })
+                elif "role" in msg and "content" in msg:
+                    # Already in correct format
+                    converted_messages.append(msg)
+                else:
+                    # Skip malformed messages
+                    continue
+            if converted_messages:
+                self.messages.append(converted_messages)
 
         # Extract tools list from dataframe
         if self.tools_key in self.dataframe.columns:
@@ -167,9 +190,13 @@ class MultiTurnSFTDataset(Dataset):
                 add_special_tokens=False,
             )
             message_tokens = generation_prompt_tokens + _message_tokens
-            loss_mask = [0] * (len(generation_prompt_tokens)) + [1] * (
-                len(message_tokens) - len(generation_prompt_tokens)
-            )
+            # Modified by Tianjun
+            if end_idx < len(messages):
+                loss_mask = [0] * len(message_tokens)
+            else:
+                loss_mask = [0] * (len(generation_prompt_tokens)) + [1] * (
+                    len(message_tokens) - len(generation_prompt_tokens)
+                )
         else:
             message_tokens = self.tokenizer.encode(
                 cur_applied_text[len(prev_applied_text) :],
@@ -294,6 +321,8 @@ class MultiTurnSFTDataset(Dataset):
         input_ids, loss_mask, attention_mask = self._validate_and_convert_tokens(
             full_tokens[0], concat_tokens, concat_loss_mask, concat_attention_mask
         )
+        # # added by tianjun
+        ##################
 
         # Handle sequence length
         sequence_length = input_ids.shape[0]
